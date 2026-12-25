@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.log
+data/sources/run-*/
+data/output/*.m3u
+data/output/*.json
+data/output/.publish-*/
