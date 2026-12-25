@@ -1,0 +1,13 @@
+services:
+  iptv-sources:
+    build:
+      context: .
+    image: iptv-sources:channel-whitelist
+    container_name: iptv-sources
+    working_dir: /app
+    volumes:
+      - ./data:/app/data
+      - ./config.json:/app/config.json:ro
+    environment:
+      TZ: Asia/Shanghai
+    restart: "no"
