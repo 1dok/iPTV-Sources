@@ -1,17 +1,13 @@
 services:
   iptv-sources:
-    image: cs3306/iptv-sources:latest
+    build:
+      context: .
+    image: iptv-sources:channel-whitelist
     container_name: iptv-sources
+    working_dir: /app
     volumes:
       - ./data:/app/data
-      - ./config.json:/app/config.json
+      - ./config.json:/app/config.json:ro
     environment:
-      - TZ=Asia/Shanghai
+      TZ: Asia/Shanghai
     restart: "no"
-    networks:
-      - misc_shared
-
-networks:
-  misc_shared:
-    external: true
-
