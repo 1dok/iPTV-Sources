@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -70,22 +71,18 @@ def load_config():
 
     config_path = os.path.join(BASE_DIR, "config.json")
 
-    try:
-        with open(config_path, "r", encoding="utf-8") as f:
-            config = json.load(f)
+    with open(config_path, "r", encoding="utf-8") as f:
+        config = json.load(f)
 
-        if not isinstance(config, dict):
-            raise ValueError("config.json 顶层必须是 JSON 对象")
+    if not isinstance(config, dict):
+        raise ValueError("config.json 顶层必须是 JSON 对象")
 
-        if not isinstance(config.get("sources", []), list):
-            raise ValueError("config.json 的 sources 必须是数组")
+    if not isinstance(config.get("sources", []), list):
+        raise ValueError("config.json 的 sources 必须是数组")
 
-        logger.info("Configuration loaded: %s", config_path)
-        return config
+    logger.info("Configuration loaded: %s", config_path)
 
-    except Exception:
-        logger.exception("Failed to load configuration")
-        raise
+    return config
 
 
 # ============================================================
@@ -93,48 +90,30 @@ def load_config():
 # ============================================================
 
 SUPPORTED_SCHEMES = {
-    "http",
-    "https",
-    "rtmp",
-    "rtmps",
-    "rtsp",
-    "rtsps",
-    "udp",
-    "rtp",
-    "mms"
+    "http", "https", "rtmp", "rtmps",
+    "rtsp", "rtsps", "udp", "rtp", "mms"
 }
 
 
 def is_stream_url(value):
-    """Return True if value looks like a supported stream URL."""
-
     value = str(value or "").strip()
 
     if not value:
         return False
 
     try:
-        parsed = urlparse(value)
-        return parsed.scheme.lower() in SUPPORTED_SCHEMES
+        return urlparse(value).scheme.lower() in SUPPORTED_SCHEMES
     except Exception:
         return False
 
 
 def clean_url(value):
-    """Remove surrounding whitespace and reject malformed URL strings."""
-
     value = str(value or "").strip()
 
-    if not value:
+    if not value or any(c in value for c in ("\r", "\n", "\0")):
         return ""
 
-    if any(char in value for char in ("\r", "\n", "\0")):
-        return ""
-
-    if not is_stream_url(value):
-        return ""
-
-    return value
+    return value if is_stream_url(value) else ""
 
 
 # ============================================================
@@ -159,17 +138,13 @@ def parse_extinf(extinf_line):
     if len(parts) == 2:
         info["title"] = parts[1].strip()
 
-    attrs_part = parts[0]
-
-    for key, value in _EXTINF_ATTR_PATTERN.findall(attrs_part):
+    for key, value in _EXTINF_ATTR_PATTERN.findall(parts[0]):
         info[key] = value
 
     return info
 
 
 def _channel_identity(info):
-    """Get a stable channel identity from EXTINF metadata."""
-
     for key in ("tvg-id", "tvg-name", "title"):
         value = str(info.get(key, "") or "").strip()
 
@@ -189,15 +164,12 @@ def _merge_channel_info(target, incoming):
 
 def parse_m3u_file(filepath):
     """
-    Parse an M3U file.
-
-    Return format:
+    Return:
         {
             channel_id: [info_dict, [url1, url2, ...]]
         }
 
-    #EXTBURL entries are associated with the preceding channel URL.
-    Duplicate channel identities are merged.
+    #EXTBURL is associated with the preceding channel URL.
     """
 
     logger.info("Parsing M3U: %s", filepath)
@@ -220,10 +192,7 @@ def parse_m3u_file(filepath):
     if not lines:
         return channels
 
-    if not any(
-        line.strip().startswith("#EXTM3U")
-        for line in lines[:5]
-    ):
+    if not any(line.strip().startswith("#EXTM3U") for line in lines[:5]):
         logger.warning("Invalid M3U file: %s", filepath)
         return channels
 
@@ -242,59 +211,49 @@ def parse_m3u_file(filepath):
             current_channel_id = None
             continue
 
-        # Backup URL for the most recently parsed channel.
         if line.startswith("#EXTBURL:"):
 
-            backup_url = clean_url(
-                line.split(":", 1)[1]
-            )
+            backup_url = clean_url(line.split(":", 1)[1])
 
             if (
                 backup_url
                 and current_channel_id
                 and current_channel_id in channels
             ):
-                channels[current_channel_id][1].append(
-                    backup_url
-                )
+                channels[current_channel_id][1].append(backup_url)
 
             continue
 
-        # Other M3U directives are not stream URLs.
         if line.startswith("#"):
             continue
 
-        # A normal URL belongs to the pending EXTINF entry.
-        if current_info is not None:
-
-            channel_id = _channel_identity(current_info)
-            stream_url = clean_url(line)
-
-            if not channel_id or not stream_url:
-                current_info = None
-                current_channel_id = None
-                continue
-
-            if channel_id not in channels:
-                channels[channel_id] = [
-                    current_info.copy(),
-                    []
-                ]
-            else:
-                _merge_channel_info(
-                    channels[channel_id][0],
-                    current_info
-                )
-
-            channels[channel_id][1].append(stream_url)
-
-            current_channel_id = channel_id
-            current_info = None
+        if current_info is None:
             continue
 
-        # Ignore URLs not associated with an EXTINF entry.
+        channel_id = _channel_identity(current_info)
+        stream_url = clean_url(line)
 
-    # Deduplicate URLs within each channel.
+        if not channel_id or not stream_url:
+            current_info = None
+            current_channel_id = None
+            continue
+
+        if channel_id not in channels:
+            channels[channel_id] = [
+                current_info.copy(),
+                []
+            ]
+        else:
+            _merge_channel_info(
+                channels[channel_id][0],
+                current_info
+            )
+
+        channels[channel_id][1].append(stream_url)
+
+        current_channel_id = channel_id
+        current_info = None
+
     for channel_id, item in channels.items():
         item[1] = list(dict.fromkeys(item[1]))
 
@@ -322,10 +281,11 @@ _CCTV_NAME_PATTERN = re.compile(
 
 def normalize_channel_name(name, config):
     """
-    Normalize channel names using config mappings.
+    Normalize display names.
 
-    CCTV names are handled separately so that CCTV-1 cannot
-    accidentally match CCTV-10 through CCTV-17.
+    IMPORTANT:
+    This function must only be applied after whitelist validation.
+    It must never be used to determine whether a raw channel is allowed.
     """
 
     if not name:
@@ -334,18 +294,16 @@ def normalize_channel_name(name, config):
     original = str(name).strip()
     mapping = config.get("channel_name_map", {})
 
-    # Exact CCTV number handling.
     cctv_match = _CCTV_NAME_PATTERN.match(original)
 
     if cctv_match:
-        number = cctv_match.group(1).replace(" ", "")
+
+        number = cctv_match.group(1)
 
         if number == "5+":
             return "CCTV-5+ 体育赛事"
 
         number = str(int(number))
-
-        # Prefer the configured display name for this exact channel.
         expected = f"CCTV-{number}"
 
         for normalized_name in mapping.values():
@@ -354,14 +312,12 @@ def normalize_channel_name(name, config):
             ):
                 return normalized_name
 
-        return f"CCTV-{number}"
+        return expected
 
     name_lower = original.casefold()
 
-    # Other configured mappings.
     for pattern, normalized_name in mapping.items():
 
-        # CCTV patterns have already been handled above.
         if str(pattern).lower().startswith("cctv"):
             continue
 
@@ -393,8 +349,6 @@ def download_and_parse_epg(config):
 
     epg_data = {}
 
-    logger.info("Starting EPG download")
-
     for epg_url in epg_urls:
 
         try:
@@ -409,7 +363,6 @@ def download_and_parse_epg(config):
 
             content = response.content
 
-            # Detect gzip by URL suffix or gzip magic bytes.
             if (
                 str(epg_url).lower().split("?", 1)[0].endswith(".gz")
                 or content.startswith(b"\x1f\x8b")
@@ -457,16 +410,10 @@ def download_and_parse_epg(config):
 
                 else:
 
-                    if (
-                        not epg_data[channel_id]["name"]
-                        and name
-                    ):
+                    if not epg_data[channel_id]["name"] and name:
                         epg_data[channel_id]["name"] = name
 
-                    if (
-                        not epg_data[channel_id]["icon"]
-                        and icon_url
-                    ):
+                    if not epg_data[channel_id]["icon"] and icon_url:
                         epg_data[channel_id]["icon"] = icon_url
 
             logger.info(
@@ -480,7 +427,6 @@ def download_and_parse_epg(config):
                 "Failed to process EPG source: %s",
                 epg_url
             )
-            continue
 
     logger.info(
         "EPG processing completed: %d channels",
@@ -496,12 +442,10 @@ def simplify_epg_name(name):
     if not name:
         return ""
 
-    value = str(name).casefold()
-
     return re.sub(
         r"[\s._\-+·・()（）【】\[\]]+",
         "",
-        value
+        str(name).casefold()
     )
 
 
@@ -510,7 +454,8 @@ def match_channels_with_epg(sources_data, epg_data, config):
     Match EPG information.
 
     EPG matching only fills tvg-id and tvg-logo.
-    It never determines whether a channel is allowed.
+    It NEVER changes the original channel title.
+    It NEVER decides whitelist eligibility.
     """
 
     if not epg_data:
@@ -522,9 +467,7 @@ def match_channels_with_epg(sources_data, epg_data, config):
 
     for epg_id, data in epg_data.items():
 
-        name = simplify_epg_name(
-            data.get("name", "")
-        )
+        name = simplify_epg_name(data.get("name", ""))
 
         if name:
             epg_index[name].append(epg_id)
@@ -535,21 +478,16 @@ def match_channels_with_epg(sources_data, epg_data, config):
 
         info = data.get("info", {})
 
-        title = (
+        if not isinstance(info, dict):
+            continue
+
+        # Keep the original source title untouched.
+        raw_title = (
             info.get("title")
             or info.get("tvg-name")
             or channel_id
         )
 
-        normalized_title = normalize_channel_name(
-            title,
-            config
-        )
-
-        if normalized_title:
-            info["title"] = normalized_title
-
-        # Existing exact EPG ID is preferred.
         existing_id = str(
             info.get("tvg-id", "")
         ).strip()
@@ -558,26 +496,19 @@ def match_channels_with_epg(sources_data, epg_data, config):
 
             epg_item = epg_data[existing_id]
 
-            if (
-                not info.get("tvg-logo")
-                and epg_item.get("icon")
-            ):
+            if not info.get("tvg-logo") and epg_item.get("icon"):
                 info["tvg-logo"] = epg_item["icon"]
 
             matched_count += 1
             continue
 
-        # Exact normalized display-name match only.
-        simple_title = simplify_epg_name(
-            normalized_title or title
-        )
-
+        # EPG matching uses the raw title, not a normalized title.
+        simple_title = simplify_epg_name(raw_title)
         candidates = epg_index.get(simple_title, [])
 
         if len(candidates) == 1:
 
             epg_id = candidates[0]
-
             info["tvg-id"] = epg_id
 
             if (
@@ -601,44 +532,60 @@ def match_channels_with_epg(sources_data, epg_data, config):
 # ============================================================
 
 def should_exclude_channel(info, url, config):
-    """Exclude configured source URLs and malformed metadata."""
+    """Exclude configured source URLs and malformed URLs."""
 
     url = str(url or "")
 
-    for excluded_source in config.get(
-        "excluded_sources",
-        []
-    ):
+    for excluded_source in config.get("excluded_sources", []):
 
-        if excluded_source and excluded_source.casefold() in url.casefold():
+        if (
+            excluded_source
+            and excluded_source.casefold() in url.casefold()
+        ):
             return True
 
-    if not clean_url(url):
-        return True
-
-    return False
+    return not bool(clean_url(url))
 
 
 # ============================================================
 # Channel identity and whitelist
 # ============================================================
 
-def get_channel_category(info, fallback_name=""):
-    """Determine channel category using channel_policy.py."""
+_INTERNAL_POLICY_TITLE = "_policy-title"
+
+
+def get_raw_channel_title(info, fallback_name=""):
+    """
+    Return the original unnormalized channel title.
+
+    _policy-title is retained internally after normalization so that
+    later whitelist checks always use the original source identity.
+    """
 
     info = info or {}
 
-    title = (
-        info.get("title")
+    return str(
+        info.get(_INTERNAL_POLICY_TITLE)
+        or info.get("title")
         or info.get("tvg-name")
         or fallback_name
+        or ""
+    ).strip()
+
+
+def get_channel_category(info, fallback_name=""):
+    """Determine category using the original channel identity."""
+
+    info = info or {}
+
+    raw_title = get_raw_channel_title(
+        info,
+        fallback_name
     )
 
-    group = info.get("group-title", "")
-
     return classify_allowed_channel(
-        title,
-        group,
+        raw_title,
+        info.get("group-title", ""),
         info
     )
 
@@ -649,12 +596,10 @@ def get_channel_category(info, fallback_name=""):
 
 def unpack_checked_source(source):
     """
-    Support the current checker tuple format and legacy dict format.
-
-    Current checker format:
+    Support checker tuple format:
         (url, is_valid, latency)
 
-    Legacy format:
+    Also support legacy dictionary format:
         {"url": ..., "valid": ..., "latency": ...}
     """
 
@@ -693,13 +638,12 @@ def organize_channels(sources_data, config):
     """
     Aggregate sources by normalized channel identity.
 
-    - Accepts checker.py tuple results.
-    - Also accepts legacy dictionary results.
-    - Rejects channels outside channel_policy.py.
-    - Merges all valid URLs.
-    - Deduplicates URLs.
-    - Sorts by measured latency.
-    - Keeps at most two URLs per channel.
+    Critical order:
+    1. Read the original channel title.
+    2. Apply whitelist to the original title.
+    3. Reject channels outside the publication scope.
+    4. Only then normalize the display title.
+    5. Preserve the original title for all later whitelist checks.
     """
 
     logger.info("Starting channel aggregation")
@@ -711,67 +655,85 @@ def organize_channels(sources_data, config):
         if not isinstance(data, dict):
             continue
 
-        info = data.get("info", {})
+        original_info = data.get("info", {})
 
-        if not isinstance(info, dict):
-            info = {}
+        if not isinstance(original_info, dict):
+            original_info = {}
 
-        info = info.copy()
+        info = original_info.copy()
 
-        title = (
+        # ----------------------------------------------------
+        # 1. Get the original, unnormalized title.
+        # ----------------------------------------------------
+
+        raw_title = str(
             info.get("title")
             or info.get("tvg-name")
             or channel_id
-        )
+            or ""
+        ).strip()
 
-        if not title:
+        if not raw_title:
             continue
 
-        title = normalize_channel_name(
-            title,
+        # ----------------------------------------------------
+        # 2. Whitelist validation BEFORE normalization.
+        # ----------------------------------------------------
+
+        category = classify_allowed_channel(
+            raw_title,
+            info.get("group-title", ""),
+            info
+        )
+
+        if category is None:
+            logger.debug(
+                "Rejected by whitelist: %s",
+                raw_title
+            )
+            continue
+
+        # ----------------------------------------------------
+        # 3. Preserve original identity internally.
+        # ----------------------------------------------------
+
+        info[_INTERNAL_POLICY_TITLE] = raw_title
+
+        # ----------------------------------------------------
+        # 4. Normalize display title only after acceptance.
+        # ----------------------------------------------------
+
+        display_title = normalize_channel_name(
+            raw_title,
             config
         )
 
-        info["title"] = title
-
-        category = get_channel_category(
-            info,
-            title
-        )
-
-        # Strict whitelist: reject everything else.
-        if category is None:
-            continue
-
+        info["title"] = display_title
         info["group-title"] = category
+
+        # ----------------------------------------------------
+        # 5. Collect valid checked sources.
+        # ----------------------------------------------------
 
         valid_sources = []
 
         for source in data.get("sources", []):
 
-            url, is_valid, latency = unpack_checked_source(
-                source
-            )
+            url, is_valid, latency = unpack_checked_source(source)
 
             if not url or not is_valid:
                 continue
 
-            if should_exclude_channel(
-                info,
-                url,
-                config
-            ):
+            if should_exclude_channel(info, url, config):
                 continue
 
-            valid_sources.append(
-                (url, latency)
-            )
+            valid_sources.append((url, latency))
 
         if not valid_sources:
             continue
 
-        # Use normalized title as aggregation key.
-        key = simplify_epg_name(title)
+        # Aggregate by display name after whitelist validation.
+        key = simplify_epg_name(display_title)
 
         if not key:
             continue
@@ -785,20 +747,29 @@ def organize_channels(sources_data, config):
 
         existing = channels_by_name[key]
 
-        # Fill missing metadata only.
+        # Do not replace the original policy identity.
         _merge_channel_info(
             existing["info"],
-            info
+            {
+                k: v
+                for k, v in info.items()
+                if k != _INTERNAL_POLICY_TITLE
+            }
         )
 
-        # Keep the policy-derived group, not an input group.
+        existing["info"].setdefault(
+            _INTERNAL_POLICY_TITLE,
+            raw_title
+        )
+
         existing["info"]["group-title"] = category
 
-        existing["sources"].extend(
-            valid_sources
-        )
+        existing["sources"].extend(valid_sources)
 
+    # --------------------------------------------------------
     # Deduplicate and rank URLs.
+    # --------------------------------------------------------
+
     for key, data in channels_by_name.items():
 
         source_map = {}
@@ -813,17 +784,13 @@ def organize_channels(sources_data, config):
 
         ranked_sources = sorted(
             source_map.items(),
-            key=lambda item: (
-                item[1],
-                item[0]
-            )
+            key=lambda item: (item[1], item[0])
         )
 
         best_sources = ranked_sources[:2]
 
         data["sources"] = [
-            url
-            for url, latency in best_sources
+            url for url, latency in best_sources
         ]
 
         data["latency"] = (
@@ -853,12 +820,12 @@ def organize_channels(sources_data, config):
 CATEGORY_ORDER = {
     "中国大陆 · 央视": 0,
     "中国大陆 · 卫视": 1,
-    "港澳台": 2,
+    "港澳台": 2
 }
 
 
 def sort_channels_by_category(channels, config=None):
-    """Apply whitelist again and sort channels by category."""
+    """Reapply whitelist using original titles and sort."""
 
     result = []
 
@@ -866,15 +833,12 @@ def sort_channels_by_category(channels, config=None):
 
         info = data.get("info", {})
 
-        title = (
-            info.get("title")
-            or info.get("tvg-name")
-            or channel_name
-        )
+        if not isinstance(info, dict):
+            continue
 
         category = get_channel_category(
             info,
-            title
+            channel_name
         )
 
         if category is None:
@@ -882,9 +846,7 @@ def sort_channels_by_category(channels, config=None):
 
         info["group-title"] = category
 
-        result.append(
-            (channel_name, data)
-        )
+        result.append((channel_name, data))
 
     result.sort(
         key=lambda item: (
@@ -892,7 +854,9 @@ def sort_channels_by_category(channels, config=None):
                 item[1]["info"].get("group-title"),
                 99
             ),
-            item[1]["info"].get("title", item[0]).casefold()
+            str(
+                item[1]["info"].get("title", item[0])
+            ).casefold()
         )
     )
 
@@ -900,18 +864,15 @@ def sort_channels_by_category(channels, config=None):
 
 
 def split_channels_by_category(sorted_channels):
-    """Split channels into the three publication groups."""
-
     groups = {
         "cctv": [],
         "mainland_satellite": [],
-        "hk_macau_taiwan": [],
+        "hk_macau_taiwan": []
     }
 
     for item in sorted_channels:
 
-        info = item[1]["info"]
-        category = info.get("group-title")
+        category = item[1]["info"].get("group-title")
 
         if category == "中国大陆 · 央视":
             groups["cctv"].append(item)
@@ -930,8 +891,6 @@ def split_channels_by_category(sorted_channels):
 # ============================================================
 
 def normalize_referrer(value):
-    """Normalize HTTP referrer URLs."""
-
     value = str(value or "").strip()
 
     if not value:
@@ -946,10 +905,7 @@ def normalize_referrer(value):
     ):
         value = "https://" + value
 
-    if re.match(
-        r"^https?://[^/?#]+$",
-        value
-    ):
+    if re.match(r"^https?://[^/?#]+$", value):
         value += "/"
 
     return value
@@ -962,29 +918,22 @@ def build_extinf(info):
 
     for key, value in info.items():
 
-        if key == "title" or value is None:
+        if key in ("title", _INTERNAL_POLICY_TITLE) or value is None:
             continue
 
         if key == "http-referrer":
             value = normalize_referrer(value)
 
         value = str(value)
-
-        # Prevent malformed EXTINF attributes.
         value = value.replace('"', "'")
         value = value.replace("\r", "")
         value = value.replace("\n", "")
 
-        attrs.append(
-            f'{key}="{value}"'
-        )
+        attrs.append(f'{key}="{value}"')
 
     attrs_str = " ".join(attrs)
 
-    title = str(
-        info.get("title", "")
-    )
-
+    title = str(info.get("title", ""))
     title = title.replace("\r", "")
     title = title.replace("\n", "")
     title = title.replace(",", " ")
@@ -995,21 +944,15 @@ def build_extinf(info):
     return f"#EXTINF:-1,{title}"
 
 
-def generate_m3u(sorted_channels, output_path):
+def generate_m3u(sorted_channels, output_path, config=None):
     """Generate one M3U playlist."""
 
-    logger.info(
-        "Generating M3U: %s",
-        output_path
-    )
+    logger.info("Generating M3U: %s", output_path)
 
     output_parent = os.path.dirname(output_path)
 
     if output_parent:
-        os.makedirs(
-            output_parent,
-            exist_ok=True
-        )
+        os.makedirs(output_parent, exist_ok=True)
 
     written = 0
 
@@ -1030,13 +973,17 @@ def generate_m3u(sorted_channels, output_path):
             if not sources:
                 continue
 
-            # Final whitelist check before publication.
+            # Final whitelist check still uses the original title.
             category = get_channel_category(
                 info,
                 channel_name
             )
 
             if category is None:
+                logger.warning(
+                    "Final publication rejected by whitelist: %s",
+                    get_raw_channel_title(info, channel_name)
+                )
                 continue
 
             info["group-title"] = category
@@ -1044,17 +991,20 @@ def generate_m3u(sorted_channels, output_path):
             usable_sources = []
 
             for source in sources:
+
                 url = clean_url(source)
 
-                if (
-                    url
-                    and not should_exclude_channel(
-                        info,
-                        url,
-                        {}
-                    )
+                if not url:
+                    continue
+
+                if config and should_exclude_channel(
+                    info,
+                    url,
+                    config
                 ):
-                    usable_sources.append(url)
+                    continue
+
+                usable_sources.append(url)
 
             usable_sources = list(
                 dict.fromkeys(usable_sources)
@@ -1063,20 +1013,14 @@ def generate_m3u(sorted_channels, output_path):
             if not usable_sources:
                 continue
 
-            f.write(
-                build_extinf(info) + "\n"
-            )
+            f.write(build_extinf(info) + "\n")
 
-            # Primary source.
-            f.write(
-                usable_sources[0] + "\n"
-            )
+            # Primary URL.
+            f.write(usable_sources[0] + "\n")
 
-            # Secondary source.
+            # Backup URL.
             if len(usable_sources) > 1:
-                f.write(
-                    "#EXTBURL:" + usable_sources[1] + "\n"
-                )
+                f.write("#EXTBURL:" + usable_sources[1] + "\n")
 
             written += 1
 
@@ -1089,25 +1033,18 @@ def generate_m3u(sorted_channels, output_path):
     return written
 
 
-def generate_all_playlists(sorted_channels, output_dir):
+def generate_all_playlists(sorted_channels, output_dir, config=None):
     """Generate all four playlists."""
 
-    os.makedirs(
-        output_dir,
-        exist_ok=True
-    )
+    os.makedirs(output_dir, exist_ok=True)
 
-    groups = split_channels_by_category(
-        sorted_channels
-    )
+    groups = split_channels_by_category(sorted_channels)
 
     outputs = {
         "cctv.m3u": groups["cctv"],
-        "mainland-satellite.m3u":
-            groups["mainland_satellite"],
-        "hk-macau-taiwan.m3u":
-            groups["hk_macau_taiwan"],
-        "all.m3u": sorted_channels,
+        "mainland-satellite.m3u": groups["mainland_satellite"],
+        "hk-macau-taiwan.m3u": groups["hk_macau_taiwan"],
+        "all.m3u": sorted_channels
     }
 
     summary = {}
@@ -1121,7 +1058,8 @@ def generate_all_playlists(sorted_channels, output_dir):
 
         summary[filename] = generate_m3u(
             channels,
-            output_path
+            output_path,
+            config
         )
 
     return summary
@@ -1145,9 +1083,7 @@ def save_check_results(check_results, output_dir):
 
         for source in result.get("sources", []):
 
-            url, valid, latency = unpack_checked_source(
-                source
-            )
+            url, valid, latency = unpack_checked_source(source)
 
             if latency == float("inf"):
                 latency = -1
@@ -1163,11 +1099,7 @@ def save_check_results(check_results, output_dir):
         "collected_sources.json"
     )
 
-    with open(
-        output_path,
-        "w",
-        encoding="utf-8"
-    ) as f:
+    with open(output_path, "w", encoding="utf-8") as f:
 
         json.dump(
             serializable,
@@ -1176,25 +1108,16 @@ def save_check_results(check_results, output_dir):
             indent=2
         )
 
-    logger.info(
-        "Check results saved: %s",
-        output_path
-    )
+    logger.info("Check results saved: %s", output_path)
 
 
 def save_run_summary(summary, output_dir):
-    """Save a machine-readable run summary."""
-
     output_path = os.path.join(
         output_dir,
         "run-summary.json"
     )
 
-    with open(
-        output_path,
-        "w",
-        encoding="utf-8"
-    ) as f:
+    with open(output_path, "w", encoding="utf-8") as f:
 
         json.dump(
             summary,
@@ -1203,10 +1126,7 @@ def save_run_summary(summary, output_dir):
             indent=2
         )
 
-    logger.info(
-        "Run summary saved: %s",
-        output_path
-    )
+    logger.info("Run summary saved: %s", output_path)
 
 
 # ============================================================
@@ -1267,27 +1187,19 @@ def main():
             "data/output"
         )
 
-        if os.path.isabs(output_dir_setting):
-            output_dir = output_dir_setting
-        else:
-            output_dir = os.path.join(
-                BASE_DIR,
-                output_dir_setting
-            )
-
-        os.makedirs(
-            output_dir,
-            exist_ok=True
+        output_dir = (
+            output_dir_setting
+            if os.path.isabs(output_dir_setting)
+            else os.path.join(BASE_DIR, output_dir_setting)
         )
+
+        os.makedirs(output_dir, exist_ok=True)
 
         # ----------------------------------------------------
         # 2. Collect sources
         # ----------------------------------------------------
 
-        collector = IPTVSourceCollector(
-            config
-        )
-
+        collector = IPTVSourceCollector(config)
         source_files = collector.collect()
 
         logger.info(
@@ -1296,9 +1208,7 @@ def main():
         )
 
         if not source_files:
-            raise RuntimeError(
-                "没有成功下载任何直播源文件"
-            )
+            raise RuntimeError("没有成功下载任何直播源文件")
 
         # ----------------------------------------------------
         # 3. Parse and merge source files
@@ -1308,9 +1218,7 @@ def main():
 
         for filepath in source_files:
 
-            channels = parse_m3u_file(
-                filepath
-            )
+            channels = parse_m3u_file(filepath)
 
             for channel_id, (info, urls) in channels.items():
 
@@ -1328,11 +1236,8 @@ def main():
                         info
                     )
 
-                    all_channels[channel_id][1].extend(
-                        urls
-                    )
+                    all_channels[channel_id][1].extend(urls)
 
-            # Enforce max channel count during collection.
             if (
                 args.max_channels > 0
                 and len(all_channels) >= args.max_channels
@@ -1349,7 +1254,7 @@ def main():
 
                 break
 
-        # Deduplicate collected URLs.
+        # Deduplicate URLs.
         for channel_id, item in all_channels.items():
 
             item[1] = list(
@@ -1366,30 +1271,18 @@ def main():
         )
 
         if not all_channels:
-            raise RuntimeError(
-                "没有解析到有效频道"
-            )
+            raise RuntimeError("没有解析到有效频道")
 
         # ----------------------------------------------------
-        # 4. Check streams or create unchecked results
+        # 4. Check streams
         # ----------------------------------------------------
 
         if not args.no_check:
 
             logger.info("Starting stream checker")
 
-            checker = IPTVSourceChecker(
-                config
-            )
-
-            check_results = checker.check(
-                all_channels
-            )
-
-            save_check_results(
-                check_results,
-                output_dir
-            )
+            checker = IPTVSourceChecker(config)
+            check_results = checker.check(all_channels)
 
         else:
 
@@ -1406,24 +1299,18 @@ def main():
                 check_results[channel_id] = {
                     "info": info,
                     "sources": [
-                        (
-                            url,
-                            True,
-                            float("inf")
-                        )
+                        (url, True, float("inf"))
                         for url in urls
                     ]
                 }
 
-            save_check_results(
-                check_results,
-                output_dir
-            )
+        save_check_results(
+            check_results,
+            output_dir
+        )
 
         if not check_results:
-            raise RuntimeError(
-                "没有得到任何直播源检测结果"
-            )
+            raise RuntimeError("没有得到任何直播源检测结果")
 
         # ----------------------------------------------------
         # 5. EPG processing
@@ -1431,9 +1318,7 @@ def main():
 
         if not args.no_epg:
 
-            epg_data = download_and_parse_epg(
-                config
-            )
+            epg_data = download_and_parse_epg(config)
 
             check_results = match_channels_with_epg(
                 check_results,
@@ -1442,7 +1327,6 @@ def main():
             )
 
         else:
-
             logger.info("EPG processing skipped")
 
         # ----------------------------------------------------
@@ -1474,12 +1358,13 @@ def main():
             )
 
         # ----------------------------------------------------
-        # 8. Generate four playlists
+        # 8. Generate playlists
         # ----------------------------------------------------
 
         playlist_summary = generate_all_playlists(
             sorted_channels,
-            output_dir
+            output_dir,
+            config
         )
 
         # ----------------------------------------------------
@@ -1494,9 +1379,7 @@ def main():
 
         for channel_name, data in sorted_channels:
 
-            category = data["info"].get(
-                "group-title"
-            )
+            category = data["info"].get("group-title")
 
             if category in category_counts:
                 category_counts[category] += 1
@@ -1519,10 +1402,7 @@ def main():
             )
         }
 
-        save_run_summary(
-            summary,
-            output_dir
-        )
+        save_run_summary(summary, output_dir)
 
         # ----------------------------------------------------
         # 10. Final report
@@ -1552,19 +1432,12 @@ def main():
             len(sorted_channels)
         )
 
-        logger.info(
-            "Output directory: %s",
-            output_dir
-        )
-
+        logger.info("Output directory: %s", output_dir)
         logger.info("=" * 60)
 
     except Exception:
 
-        logger.exception(
-            "IPTV processing failed"
-        )
-
+        logger.exception("IPTV processing failed")
         sys.exit(1)
 
 
