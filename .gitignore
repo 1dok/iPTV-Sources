@@ -1,5 +1,0 @@
-run.log
-*.log
-*.bak
-data/sources/
-FETCH_HEAD
