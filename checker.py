@@ -23,8 +23,6 @@ Fail-closed policy:
 
 import json
 import logging
-import math
-import os
 import subprocess
 import time
 
@@ -209,6 +207,7 @@ class IPTVSourceChecker:
             "-print_format", "json",
             "-show_streams",
             "-show_format",
+            "-read_intervals", "%+3",
             "-i", url
         ]
 
@@ -378,7 +377,6 @@ class IPTVSourceChecker:
 
                 return True
 
-            # FFmpeg must have decoded at least one frame.
             if "frame=" not in stderr:
 
                 logger.warning(
@@ -435,7 +433,6 @@ class IPTVSourceChecker:
             url
         )
 
-        # Step 1: FFprobe.
         probe_ok, latency, stream_info = self._probe_stream(url)
 
         if not probe_ok:
@@ -447,7 +444,6 @@ class IPTVSourceChecker:
 
             return False, float("inf")
 
-        # Step 2: Static frame detection.
         static_result = self._is_static_stream(url)
 
         if static_result is True:
@@ -508,7 +504,6 @@ class IPTVSourceChecker:
         failed_sources = total_sources - valid_sources
 
         logger.info("=" * 50)
-
         logger.info("直播源检查完成")
 
         logger.info(
